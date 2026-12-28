@@ -11,6 +11,8 @@
 #include "lib/utility/ob_fast_convert.h"
 #include "observer/omt/ob_tenant_timezone_mgr.h"
 #include "share/ob_errno.h"
+#include "lib/allocator/page_arena.h"
+#include "sql/ob_sql_utils.h"
 #include "share/stat/ob_dbms_stats_maintenance_window.h"
 
 
@@ -205,15 +207,25 @@ int ObDynamicPartitionManager::build_add_partition_sql_(
       ret = OB_ERR_UNEXPECTED;
       LOG_WARN("database schema is null", KR(ret));
     } else {
-      const char *template_str = is_oracle_mode_
-                                 ? "ALTER TABLE \"%s\".\"%s\" ADD %.*s"
-                                 : "ALTER TABLE `%s`.`%s` ADD PARTITION (%.*s)";
-      if (OB_FAIL(sql.append_fmt(template_str,
-                                 database_schema->get_database_name(),
-                                 table_schema_->get_table_name(),
-                                 static_cast<int32_t>(part_def_list.length()),
-                                 part_def_list.ptr()))) {
-        LOG_WARN("fail to append sql", KR(ret));
+      ObArenaAllocator allocator("DynPartEscape");
+      ObString db_name_escaped;
+      ObString table_name_escaped;
+      if (OB_FAIL(ObSQLUtils::generate_new_name_with_escape_character(
+              allocator, ObString(database_schema->get_database_name()), db_name_escaped, is_oracle_mode_))
+          || OB_FAIL(ObSQLUtils::generate_new_name_with_escape_character(
+              allocator, ObString(table_schema_->get_table_name()), table_name_escaped, is_oracle_mode_))) {
+        LOG_WARN("fail to escape database or table name", KR(ret));
+      } else {
+        const char *template_str = is_oracle_mode_
+                                   ? "ALTER TABLE \"%.*s\".\"%.*s\" ADD %.*s"
+                                   : "ALTER TABLE `%.*s`.`%.*s` ADD PARTITION (%.*s)";
+        if (OB_FAIL(sql.append_fmt(template_str,
+                                   static_cast<int32_t>(db_name_escaped.length()), db_name_escaped.ptr(),
+                                   static_cast<int32_t>(table_name_escaped.length()), table_name_escaped.ptr(),
+                                   static_cast<int32_t>(part_def_list.length()),
+                                   part_def_list.ptr()))) {
+          LOG_WARN("fail to append sql", KR(ret));
+        }
       }
     }
   }
@@ -245,17 +257,27 @@ int ObDynamicPartitionManager::build_drop_partition_sql_(
       ret = OB_ERR_UNEXPECTED;
       LOG_WARN("database schema is null", KR(ret));
     } else {
-      const char *template_str = is_oracle_mode_
-                                 ? "ALTER TABLE \"%s\".\"%s\" DROP PARTITION %.*s"
-                                 : "ALTER TABLE `%s`.`%s` DROP PARTITION %.*s";
-      if (OB_FAIL(sql.append_fmt(template_str,
-                                 database_schema->get_database_name(),
-                                 table_schema_->get_table_name(),
-                                 static_cast<int32_t>(part_name_list.length()),
-                                 part_name_list.ptr()))) {
-        LOG_WARN("fail to append sql", KR(ret));
-      } else if (enable_update_global_indexes_() && OB_FAIL(sql.append_fmt(" UPDATE GLOBAL INDEXES"))) {
-        LOG_WARN("fail to append update global indexes sql", KR(ret));
+      ObArenaAllocator allocator("DynPartEscape");
+      ObString db_name_escaped;
+      ObString table_name_escaped;
+      if (OB_FAIL(ObSQLUtils::generate_new_name_with_escape_character(
+              allocator, ObString(database_schema->get_database_name()), db_name_escaped, is_oracle_mode_))
+          || OB_FAIL(ObSQLUtils::generate_new_name_with_escape_character(
+              allocator, ObString(table_schema_->get_table_name()), table_name_escaped, is_oracle_mode_))) {
+        LOG_WARN("fail to escape database or table name", KR(ret));
+      } else {
+        const char *template_str = is_oracle_mode_
+                                   ? "ALTER TABLE \"%.*s\".\"%.*s\" DROP PARTITION %.*s"
+                                   : "ALTER TABLE `%.*s`.`%.*s` DROP PARTITION %.*s";
+        if (OB_FAIL(sql.append_fmt(template_str,
+                                   static_cast<int32_t>(db_name_escaped.length()), db_name_escaped.ptr(),
+                                   static_cast<int32_t>(table_name_escaped.length()), table_name_escaped.ptr(),
+                                   static_cast<int32_t>(part_name_list.length()),
+                                   part_name_list.ptr()))) {
+          LOG_WARN("fail to append sql", KR(ret));
+        } else if (enable_update_global_indexes_() && OB_FAIL(sql.append_fmt(" UPDATE GLOBAL INDEXES"))) {
+          LOG_WARN("fail to append update global indexes sql", KR(ret));
+        }
       }
     }
   }
